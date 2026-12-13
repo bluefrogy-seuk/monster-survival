@@ -1,0 +1,297 @@
+
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="몬스터 서바이벌">
+<meta name="theme-color" content="#183d2b">
+<title>몬스터 서바이벌</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#14251c;color:white;font-family:system-ui;text-align:center}
+h2{margin:10px}
+#stats{display:flex;justify-content:space-around;gap:5px;padding:8px;font-size:13px}
+.stat{background:#294c37;border-radius:9px;padding:8px;flex:1}
+canvas{width:100%;max-width:760px;background:#347345;display:block;margin:auto;touch-action:none}
+button{background:#397b4d;color:white;border:1px solid #83bd8d;border-radius:10px;padding:12px;font-size:15px;font-weight:bold}
+button:active{background:#d97726}
+#controls{display:flex;justify-content:center;gap:8px;padding:10px}
+#message{padding:8px;color:#ffe69b}
+#menu{padding:20px}
+#collection{display:none;padding:12px}
+#cards{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}
+.card{background:#294c37;padding:8px;border-radius:9px;font-size:12px}
+.card span{font-size:27px;display:block}
+</style>
+</head>
+<body>
+<h2>🐥 몬스터 서바이벌</h2>
+<div id="stats">
+ <div class="stat">❤️ <b id="hp">160</b></div>
+ <div class="stat">⭐ <b id="level">1</b></div>
+ <div class="stat">🪙 <b id="coins">0</b></div>
+</div>
+<div id="menu">
+ <h1>🔥 몬스터 서바이벌</h1>
+ <p>20마리의 몬스터와 6개 지역을 정복하자!</p>
+ <button onclick="start()">▶ 게임 시작</button>
+ <button onclick="openBook()">📖 캐릭터 도감</button>
+</div>
+<canvas id="game" width="720" height="480"></canvas>
+<div id="controls">
+ <button id="special">☄️ 필살기</button>
+ <button onclick="heal()">🧪 회복</button>
+ <button onclick="openBook()">🔄 캐릭터</button>
+ <button onclick="togglePause()">Ⅱ 정지</button>
+</div>
+<div id="message">화면 왼쪽 아래를 드래그해서 이동!</div>
+<div id="collection">
+ <h3>📖 캐릭터 도감</h3>
+ <div id="cards"></div>
+ <p id="bookInfo">캐릭터를 선택해!</p>
+ <button onclick="gacha()">🎁 뽑기 (10코인)</button>
+ <button onclick="closeBook()">돌아가기</button>
+</div>
+<script>
+const $=id=>document.getElementById(id);
+const canvas=$('game'),ctx=canvas.getContext('2d');
+const W=720,H=480;
+const chars=[
+['불삐약','🐥',160,25,6,'불꽃 운석'],
+['물방울이','💧',190,19,6,'물의 파도'],
+['새싹이','🌿',175,22,7,'덩굴 폭발'],
+['찌릿이','⚡',130,30,8,'번개 폭풍'],
+['유령이','👻',120,28,7,'영혼 폭발'],
+['눈송이','❄️',180,23,5,'눈보라'],
+['돌돌이','🪨',250,20,4,'바위 낙하'],
+['꼬마용','🐉',170,32,6,'용의 숨결'],
+['달토끼','🐰',145,24,8,'달빛 광선'],
+['버섯이','🍄',200,18,5,'독버섯 구름'],
+['불여우','🦊',135,34,8,'불꽃 질주'],
+['꼬북이','🐢',280,17,4,'물대포'],
+['박쥐콩','🦇',125,26,10,'밤의 습격'],
+['꽃요정','🌸',155,22,7,'꽃잎 폭풍'],
+['아기사자','🦁',185,31,6,'왕의 포효'],
+['빙하곰','🐻',300,20,3,'빙하 충격'],
+['태양이','☀️',145,35,7,'태양 광선'],
+['늑대콩','🐺',165,29,9,'그림자 돌진'],
+['보석이','💎',210,30,5,'보석 폭발'],
+['마왕이','👑',220,40,6,'암흑 대폭발']
+];
+const regions=[
+['초록 숲','🌳','#397b45','숲의 고대왕','🌳',1000,['🟢','🌸','🐗']],
+['어둠의 동굴','💎','#51416b','암흑 마왕','👿',1500,['🦇','👻','💀']],
+['얼음 협곡','❄️','#477b9c','빙하 황제','🐲',1800,['🐺','❄️','🐢']],
+['번개 평원','⚡','#766b35','번개 거신','⚡',2000,['🪲','🟡','🗿']],
+['수정 광산','💎','#435f83','수정의 파괴자','💎',2200,['🦇','💎','🪨']],
+['화산 지대','🌋','#783b25','화산 드래곤','🐉',2500,['👹','🔥','🐲']]
+];
+let unlocked=new Set([0]),selected=0,coins=0,level=1,xp=0;
+let player,enemies=[],bullets=[],stage=0,kills=0,potions=1;
+let charge=0,running=false,paused=false,boss=false,spawnTimer=0,attackTimer=0;
+let joy={x:0,y:0,on:false},keys={};
+let last=0;
+function say(t){$('message').textContent=t}
+function hud(){
+ $('hp').textContent=Math.ceil(player?.hp||0);
+ $('level').textContent=level;
+ $('coins').textContent=coins;
+}
+function start(){
+ const c=chars[selected];
+ player={x:W/2,y:H/2,hp:c[2],max:c[2],atk:c[3],speed:c[4]};
+ enemies=[];bullets=[];stage=0;kills=0;level=1;xp=0;charge=0;
+ coins=0;potions=1;boss=false;spawnTimer=0;attackTimer=0;
+ $('menu').style.display='none';$('collection').style.display='none';
+ running=true;paused=false;last=performance.now();
+ say('초록 숲의 모험 시작!');hud();
+ requestAnimationFrame(loop);
+}
+function spawnEnemy(){
+ const r=regions[stage];
+ let types=r[6],type=types[Math.floor(Math.random()*types.length)];
+ let hp=Math.round((40+Math.random()*80)*(1+stage*.4));
+ let side=Math.floor(Math.random()*4);
+ enemies.push({
+ x:side===0?0:side===1?W:Math.random()*W,
+ y:side===2?0:side===3?H:Math.random()*H,
+ em:type,hp:hp,max:hp,atk:5+stage*4,
+ speed:1.1+stage*.15,r:17,boss:false
+ });
+}
+function spawnBoss(){
+ let r=regions[stage];
+ boss=true;
+ enemies.push({
+ x:W/2,y:60,em:r[4],name:r[3],
+ hp:r[5],max:r[5],atk:15+stage*4,
+ speed:1.2+stage*.1,r:45,boss:true
+ });
+ say('👑 '+r[3]+' 등장!');
+}
+function shoot(){
+ if(!enemies.length)return;
+ let target=enemies.reduce((a,b)=>distance(a,player)<distance(b,player)?a:b);
+ let a=Math.atan2(target.y-player.y,target.x-player.x);
+ bullets.push({x:player.x,y:player.y,vx:Math.cos(a)*7,vy:Math.sin(a)*7,damage:player.atk});
+}
+function distance(a,b){return Math.hypot(a.x-b.x,a.y-b.y)}
+function defeat(e){
+ enemies.splice(enemies.indexOf(e),1);
+ if(e.boss){
+  coins+=30;hud();
+  if(stage===5){end(true);return;}
+  say(e.name+' 격파! 다음 지역으로 이동!');
+  setTimeout(()=>{
+   if(!running)return;
+   stage++;boss=false;kills=0;
+   player.hp=Math.min(player.max,player.hp+40);
+   potions++;enemies=[];bullets=[];
+   say(regions[stage][0]+' 도착!');
+  },1200);
+ }else{
+  kills++;coins+=stage+1;charge=Math.min(100,charge+10);
+  xp++;
+  if(xp>=5+level){xp=0;level++;player.max+=10;player.hp=Math.min(player.max,player.hp+30);player.atk+=2;
+   let next=chars.findIndex((c,i)=>i>0&&!unlocked.has(i));
+   if(next>=0&&level>=Math.ceil(next/2)+2){unlocked.add(next);say(chars[next][0]+' 해금!');}
+  }
+  if(Math.random()<.15)potions++;
+ }
+ hud();
+}
+function update(dt){
+ let dx=joy.x,dy=joy.y;
+ if(keys.ArrowLeft||keys.a)dx--;
+ if(keys.ArrowRight||keys.d)dx++;
+ if(keys.ArrowUp||keys.w)dy--;
+ if(keys.ArrowDown||keys.s)dy++;
+ let m=Math.hypot(dx,dy);if(m>1){dx/=m;dy/=m;}
+ player.x=Math.max(15,Math.min(W-15,player.x+dx*player.speed*60*dt));
+ player.y=Math.max(15,Math.min(H-15,player.y+dy*player.speed*60*dt));
+ spawnTimer-=dt;
+ if(!boss&&spawnTimer<=0&&enemies.length<5+stage){
+  spawnEnemy();spawnTimer=1.1;
+ }
+ if(!boss&&kills>=7+stage*2&&enemies.length===0)spawnBoss();
+ attackTimer-=dt;
+ if(attackTimer<=0){shoot();attackTimer=.55;}
+ enemies.forEach(e=>{
+  let a=Math.atan2(player.y-e.y,player.x-e.x);
+  e.x+=Math.cos(a)*e.speed*60*dt;e.y+=Math.sin(a)*e.speed*60*dt;
+  if(distance(e,player)<e.r+14){
+   player.hp-=e.atk*dt;
+   if(player.hp<=0)end(false);
+  }
+ });
+ bullets.forEach(b=>{
+  b.x+=b.vx*60*dt;b.y+=b.vy*60*dt;
+  let e=enemies.find(e=>distance(e,b)<e.r+8);
+  if(e){e.hp-=b.damage;b.dead=true;if(e.hp<=0)defeat(e);}
+  if(b.x<0||b.x>W||b.y<0||b.y>H)b.dead=true;
+ });
+ bullets=bullets.filter(b=>!b.dead);
+ hud();
+}
+function draw(){
+ let r=regions[stage];
+ ctx.fillStyle=r[2];ctx.fillRect(0,0,W,H);
+ ctx.globalAlpha=.18;ctx.fillStyle='white';
+ for(let x=0;x<W;x+=48)for(let y=0;y<H;y+=48)ctx.fillText(r[1],x,y+20);
+ ctx.globalAlpha=1;
+ ctx.fillStyle='white';ctx.font='20px sans-serif';ctx.textAlign='center';
+ ctx.fillText(r[0]+'  '+(stage+1)+'/6',W/2,28);
+ bullets.forEach(b=>{ctx.fillStyle='#ffe26b';ctx.beginPath();ctx.arc(b.x,b.y,7,0,7);ctx.fill();});
+ enemies.forEach(e=>{
+  ctx.font=(e.boss?64:34)+'px sans-serif';ctx.fillText(e.em,e.x,e.y+12);
+  ctx.fillStyle='#292020';ctx.fillRect(e.x-35,e.y-e.r-14,70,7);
+  ctx.fillStyle='#ed5149';ctx.fillRect(e.x-35,e.y-e.r-14,70*Math.max(0,e.hp/e.max),7);
+  if(e.boss){ctx.font='bold 17px sans-serif';ctx.fillStyle='white';ctx.fillText(e.name,e.x,e.y-60);}
+ });
+ ctx.font='44px sans-serif';ctx.fillText(chars[selected][1],player.x,player.y+15);
+ if(joy.on){ctx.globalAlpha=.35;ctx.fillStyle='white';ctx.beginPath();ctx.arc(65,H-65,45,0,7);ctx.fill();ctx.globalAlpha=1;}
+}
+function loop(now){
+ if(!running)return;
+ let dt=Math.min((now-last)/1000,.04);last=now;
+ if(!paused)update(dt);
+ draw();
+ requestAnimationFrame(loop);
+}
+function end(win){
+ running=false;paused=true;
+ say(win?'🏆 모든 지역 정복 성공!':'💔 게임 오버! 다시 도전해 봐!');
+ $('menu').style.display='block';
+ $('menu').innerHTML='<h1>'+(win?'🏆 승리!':'💔 게임 오버')+'</h1><p>레벨 '+level+' · 처치 '+kills+'마리</p><button onclick="start()">다시 시작</button><button onclick="location.reload()">처음으로</button>';
+}
+function ultimate(){
+ if(!running||paused||charge<100)return;
+ charge=0;
+ enemies.slice().forEach(e=>{
+  e.hp-=player.atk*7;
+  if(e.hp<=0)defeat(e);
+ });
+ say(chars[selected][5]+' 발동!');
+}
+function heal(){
+ if(potions>0&&player&&player.hp<player.max){
+  player.hp=Math.min(player.max,player.hp+55);potions--;hud();say('회복!');
+ }
+}
+function togglePause(){if(running){paused=!paused;say(paused?'일시 정지':'다시 시작!');}}
+function openBook(){
+ if(running)paused=true;
+ $('menu').style.display='none';$('collection').style.display='block';
+ $('cards').innerHTML='';
+ chars.forEach((c,i)=>{
+  let b=document.createElement('button');b.className='card';
+  b.innerHTML='<span>'+(unlocked.has(i)?c[1]:'🔒')+'</span>'+c[0];
+  b.onclick=()=>{
+   if(!unlocked.has(i)){say('아직 잠겨 있어!');return;}
+   selected=i;$('bookInfo').textContent=c[0]+' 선택! 체력 '+c[2]+' 공격 '+c[3];
+   if(player){player.max=c[2];player.hp=c[2];player.atk=c[3];player.speed=c[4];}
+   $('cards').querySelectorAll('.card').forEach(x=>x.style.border='');
+   b.style.border='2px solid gold';hud();
+  };
+  $('cards').appendChild(b);
+ });
+}
+function closeBook(){
+ $('collection').style.display='none';
+ if(running)paused=false;else $('menu').style.display='block';
+}
+function gacha(){
+ if(coins<10){$('bookInfo').textContent='코인이 부족해!';return;}
+ let arr=chars.map((c,i)=>i).filter(i=>!unlocked.has(i));
+ if(!arr.length){$('bookInfo').textContent='모두 모았어!';return;}
+ coins-=10;let i=arr[Math.floor(Math.random()*arr.length)];
+ unlocked.add(i);selected=i;$('bookInfo').textContent=chars[i][1]+' '+chars[i][0]+' 획득!';
+ openBook();hud();
+}
+$('special').onclick=ultimate;
+canvas.addEventListener('pointerdown',e=>{
+ if(!running||paused)return;
+ let r=canvas.getBoundingClientRect();
+ let x=(e.clientX-r.left)/r.width*W,y=(e.clientY-r.top)/r.height*H;
+ if(x<300&&y>220){joy.on=true;canvas.setPointerCapture(e.pointerId);move(e);}
+});
+function move(e){
+ let r=canvas.getBoundingClientRect();
+ let x=(e.clientX-r.left)/r.width*W,y=(e.clientY-r.top)/r.height*H;
+ let dx=x-65,dy=y-(H-65),m=Math.hypot(dx,dy);
+ if(m>40){dx*=40/m;dy*=40/m;}
+ joy.x=dx/40;joy.y=dy/40;
+}
+canvas.addEventListener('pointermove',e=>{if(joy.on)move(e)});
+function stop(){joy.on=false;joy.x=0;joy.y=0;}
+canvas.addEventListener('pointerup',stop);
+canvas.addEventListener('pointercancel',stop);
+window.addEventListener('keydown',e=>keys[e.key]=true);
+window.addEventListener('keyup',e=>keys[e.key]=false);
+player={x:W/2,y:H/2,hp:160,max:160,atk:25,speed:6};
+draw();hud();
+</script>
+</body>
+</html>
